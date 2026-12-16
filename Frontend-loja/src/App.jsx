@@ -1,4 +1,4 @@
-import { HashRouter as Router, Routes, Route } from 'react-router-dom';
+import { HashRouter as Router, Routes, Route, useLocation } from 'react-router-dom';
 import { lazy, Suspense } from 'react';
 
 import Home from './pages/Home.jsx';
@@ -32,16 +32,17 @@ const PagamentoRetorno = lazy(() => import('./pages/PagamentoRetorno'));
 
 import './App.css';
 
-export default function App() {
-  return (
-    <Router>
-      <AuthProvider>
-        <CarrinhoProvider>
-          <Header />
-          <MiniCarrinho />
+function AppContent() {
+  const { pathname } = useLocation();
+  const isAdmin = pathname === '/admin' || pathname.startsWith('/admin/');
 
-          <main className="main-content">
-            <Suspense fallback={<p>Carregando...</p>}>
+  return (
+    <>
+      {!isAdmin && <Header />}
+      {!isAdmin && <MiniCarrinho />}
+
+      <main className={isAdmin ? 'main-content main-content-admin' : 'main-content'}>
+        <Suspense fallback={<p>Carregando...</p>}>
             <Routes>
               {/* PÁGINAS PÚBLICAS */}
               <Route path="/" element={<Home />} />
@@ -93,10 +94,20 @@ export default function App() {
                 }
               />
             </Routes>
-            </Suspense>
-          </main>
+        </Suspense>
+      </main>
 
-          <Footer />
+      {!isAdmin && <Footer />}
+    </>
+  );
+}
+
+export default function App() {
+  return (
+    <Router>
+      <AuthProvider>
+        <CarrinhoProvider>
+          <AppContent />
         </CarrinhoProvider>
       </AuthProvider>
     </Router>

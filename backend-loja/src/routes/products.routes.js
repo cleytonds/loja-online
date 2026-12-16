@@ -158,6 +158,117 @@ router.get('/', async (req, res) => {
 });
 
 // ===============================
+//  LISTAGEM ADMINISTRATIVA
+// ===============================
+router.get('/admin', verificarToken, isAdmin, async (req, res) => {
+  const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
+  const limit = 20;
+  const busca = String(req.query.busca || '').trim().slice(0, 100);
+  const categoria = String(req.query.categoria || '').trim();
+  const estoque = ['com_estoque', 'sem_estoque'].includes(req.query.estoque)
+    ? req.query.estoque
+    : 'todos';
+  const status = ['ativos', 'inativos'].includes(req.query.status)
+    ? req.query.status
+    : 'todos';
+  const sortColumns = {
+    nome: 'p.nome',
+    preco: 'COALESCE(v.preco_minimo, p.preco_base)',
+    estoque: 'COALESCE(v.estoque_total, 0)',
+  };
+  const ordenar = sortColumns[req.query.ordenar] || sortColumns.nome;
+  const direcao = String(req.query.direcao).toLowerCase() === 'desc' ? 'DESC' : 'ASC';
+  const where = [];
+  const params = [];
+
+  if (busca) {
+    if (/^\d+$/.test(busca)) {
+      where.push('(p.id = ? OR p.nome LIKE ?)');
+      params.push(Number(busca), `%${busca}%`);
+    } else {
+      where.push('p.nome LIKE ?');
+      params.push(`%${busca}%`);
+    }
+  }
+  if (/^\d+$/.test(categoria)) {
+    where.push('p.categoria_id = ?');
+    params.push(Number(categoria));
+  }
+  if (status === 'ativos') where.push('p.ativo = 1');
+  if (status === 'inativos') where.push('p.ativo = 0');
+  if (estoque === 'com_estoque') where.push('COALESCE(v.estoque_total, 0) > 0');
+  if (estoque === 'sem_estoque') where.push('COALESCE(v.estoque_total, 0) = 0');
+
+  const variationSummary = `
+    LEFT JOIN (
+      SELECT produto_id,
+        COUNT(*) AS variacoes_total,
+        SUM(estoque) AS estoque_total,
+        MIN(CASE
+          WHEN preco_promocional > 0 AND preco_promocional < preco THEN preco_promocional
+          ELSE preco
+        END) AS preco_minimo
+      FROM produto_variacoes
+      WHERE ativo = 1
+      GROUP BY produto_id
+    ) v ON v.produto_id = p.id`;
+  const whereSql = where.length ? where.join(' AND ') : '1 = 1';
+
+  try {
+    const [products] = await db.query(
+      `SELECT p.id, p.nome, p.preco_base, p.categoria_id, p.ativo,
+        c.nome AS categoria_nome, pi.url AS imagem_principal,
+        COALESCE(v.preco_minimo, p.preco_base) AS preco,
+        COALESCE(v.estoque_total, 0) AS estoque_total,
+        COALESCE(v.variacoes_total, 0) AS variacoes_total
+       FROM produtos p
+       LEFT JOIN categorias c ON c.id = p.categoria_id
+       LEFT JOIN produto_imagens pi ON pi.produto_id = p.id AND pi.is_principal = 1
+       ${variationSummary}
+       WHERE ${whereSql}
+       ORDER BY ${ordenar} ${direcao}, p.id ASC
+       LIMIT ? OFFSET ?`,
+      [...params, limit, (page - 1) * limit],
+    );
+
+    const ids = products.map((product) => product.id);
+    const [variations] = ids.length
+      ? await db.query(
+          `SELECT id, produto_id, tamanho, cor, preco, preco_promocional, estoque
+           FROM produto_variacoes
+           WHERE ativo = 1 AND produto_id IN (${ids.map(() => '?').join(',')})
+           ORDER BY produto_id, id`,
+          ids,
+        )
+      : [[]];
+    const variationsByProduct = variations.reduce((map, variation) => {
+      (map[variation.produto_id] ||= []).push(variation);
+      return map;
+    }, {});
+    products.forEach((product) => {
+      product.variacoes = variationsByProduct[product.id] || [];
+    });
+
+    const [[count]] = await db.query(
+      `SELECT COUNT(*) AS total
+       FROM produtos p
+       ${variationSummary}
+       WHERE ${whereSql}`,
+      params,
+    );
+    const total = Number(count.total);
+
+    return res.json({
+      data: products,
+      pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
+    });
+  } catch (error) {
+    console.error(error);
+    return res.status(500).json({ error: 'Erro ao buscar produtos administrativos' });
+  }
+});
+
+// ===============================
 //  DETALHE ADMINISTRATIVO (INCLUI VARIAÇÕES INATIVAS)
 // ===============================
 router.get('/admin/:id', verificarToken, isAdmin, async (req, res) => {

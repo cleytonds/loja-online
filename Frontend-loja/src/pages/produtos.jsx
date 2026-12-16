@@ -4,7 +4,7 @@ import './produtos.css';
 
 import { useEffect, useState, useContext, useMemo, useRef } from 'react';
 
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 
 import api from '../services/api';
 import ImagemProduto from '../components/ImagemProduto.jsx';
@@ -17,16 +17,15 @@ function Produtos() {
   const [categorias, setCategorias] = useState([]);
   const [favoritos, setFavoritos] = useState([]);
 
-  const [categoriaSelecionada, setCategoriaSelecionada] = useState('Todas');
-
-  const [busca, setBusca] = useState('');
-
   const [loading, setLoading] = useState(true);
   const [buscaDebounced, setBuscaDebounced] = useState('');
 
   const navigate = useNavigate();
   const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
   const buscaRef = useRef(null);
+  const categoriaSelecionada = searchParams.get('categoria') || 'Todas';
+  const busca = searchParams.get('busca') || '';
 
   const { adicionarAoCarrinho } = useContext(CarrinhoContext);
 
@@ -41,6 +40,14 @@ function Produtos() {
     const timer = setTimeout(() => setBuscaDebounced(busca), 300);
     return () => clearTimeout(timer);
   }, [busca]);
+
+  function atualizarFiltro(chave, valor) {
+    const next = new URLSearchParams(searchParams);
+    if (!valor || (chave === 'categoria' && valor === 'Todas')) next.delete(chave);
+    else next.set(chave, valor);
+    next.delete('pagina');
+    setSearchParams(next, { replace: true });
+  }
 
   // =========================
   // CARREGAR PRODUTOS
@@ -114,8 +121,19 @@ function Produtos() {
 
     buscaRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     buscaRef.current.focus();
-    navigate(location.pathname, { replace: true, state: null });
-  }, [loading, location.pathname, location.state, navigate]);
+    navigate(
+      { pathname: location.pathname, search: location.search },
+      { replace: true, state: null },
+    );
+  }, [loading, location.pathname, location.search, location.state, navigate]);
+
+  useEffect(() => {
+    if (loading) return undefined;
+    const saved = sessionStorage.getItem(`dlmodas:catalog-scroll:${location.key}`);
+    if (saved === null) return undefined;
+    const frame = requestAnimationFrame(() => window.scrollTo({ top: Number(saved), left: 0 }));
+    return () => cancelAnimationFrame(frame);
+  }, [loading, location.key, produtos.length, categoriaSelecionada, busca]);
 
   // =========================
   // FILTRO
@@ -181,7 +199,8 @@ function Produtos() {
   }
 
   function abrirProduto(produto) {
-    navigate(`/produto/${produto.id}`);
+    sessionStorage.setItem(`dlmodas:catalog-scroll:${location.key}`, String(window.scrollY));
+    navigate(`/produto/${produto.id}`, { state: { fromCatalog: true } });
   }
 
   if (loading) {
@@ -199,7 +218,7 @@ function Produtos() {
         placeholder="Buscar produtos..."
         aria-label="Buscar produtos"
         value={busca}
-        onChange={(e) => setBusca(e.target.value)}
+        onChange={(e) => atualizarFiltro('busca', e.target.value)}
       />
 
       {/* CATEGORIAS */}
@@ -207,7 +226,7 @@ function Produtos() {
       <section className="categorias-produtos">
         <button
           className={categoriaSelecionada === 'Todas' ? 'ativa' : ''}
-          onClick={() => setCategoriaSelecionada('Todas')}
+          onClick={() => atualizarFiltro('categoria', 'Todas')}
         >
           Todos
         </button>
@@ -216,7 +235,7 @@ function Produtos() {
           <button
             key={cat.id}
             className={categoriaSelecionada === cat.nome ? 'ativa' : ''}
-            onClick={() => setCategoriaSelecionada(cat.nome)}
+            onClick={() => atualizarFiltro('categoria', cat.nome)}
           >
             {cat.nome}
           </button>

@@ -1,6 +1,6 @@
 // src/pages/Admin.jsx
 
-import { useEffect, useState, useContext } from 'react';
+import { useEffect, useRef, useState, useContext } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { FiCheckCircle, FiEye, FiRotateCcw, FiTruck } from 'react-icons/fi';
 import api from '../services/api';
@@ -24,6 +24,8 @@ import {
 } from 'recharts';
 
 import { AuthContext } from '../context/AuthContext';
+import AdminNavigation from '../components/admin/AdminNavigation.jsx';
+import AdminProductsList from '../components/admin/AdminProductsList.jsx';
 
 import './Admin.css';
 
@@ -44,6 +46,16 @@ const TIPOS_EVIDENCIA_REGULARIZACAO = [
   'binlog_mysql',
   'inventario_assinado',
 ];
+
+const INITIAL_PRODUCT_FILTERS = {
+  busca: '',
+  categoria: '',
+  status: 'todos',
+  estoque: 'todos',
+  ordenar: 'nome',
+  direcao: 'asc',
+  page: 1,
+};
 
 function formatarMoeda(valor) {
   return Number(valor || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -94,6 +106,16 @@ export default function Admin() {
   // =========================
 
   const [produtos, setProdutos] = useState([]);
+  const [filtrosProdutos, setFiltrosProdutos] = useState(INITIAL_PRODUCT_FILTERS);
+  const [paginacaoProdutos, setPaginacaoProdutos] = useState({
+    page: 1,
+    limit: 20,
+    total: 0,
+    totalPages: 0,
+  });
+  const [carregandoProdutos, setCarregandoProdutos] = useState(true);
+  const [erroProdutos, setErroProdutos] = useState('');
+  const productRequest = useRef(0);
 
   const [nome, setNome] = useState('');
   const [preco, setPreco] = useState('');
@@ -149,12 +171,19 @@ export default function Admin() {
   // =========================
 
   useEffect(() => {
-    carregarProdutos();
     carregarCategorias();
     carregarPedidos('atuais');
     carregarVendas();
     carregarEstoque();
   }, []);
+
+  useEffect(() => {
+    const timer = window.setTimeout(
+      () => carregarProdutos(filtrosProdutos),
+      filtrosProdutos.busca ? 300 : 0,
+    );
+    return () => window.clearTimeout(timer);
+  }, [filtrosProdutos]);
 
   // =========================
   // IMAGENS
@@ -184,13 +213,26 @@ export default function Admin() {
   // PRODUTOS
   // =========================
 
-  async function carregarProdutos() {
+  async function carregarProdutos(filters = filtrosProdutos) {
+    const request = ++productRequest.current;
+    setCarregandoProdutos(true);
+    setErroProdutos('');
     try {
-      const res = await api.get('/produtos');
-
-      setProdutos(res.data);
+      const res = await api.get('/produtos/admin', {
+        params: { ...filters, limit: 20 },
+      });
+      if (request !== productRequest.current) return;
+      setProdutos(Array.isArray(res.data?.data) ? res.data.data : []);
+      setPaginacaoProdutos(
+        res.data?.pagination || { page: 1, limit: 20, total: 0, totalPages: 0 },
+      );
     } catch (err) {
+      if (request !== productRequest.current) return;
       console.log('Erro produtos', err);
+      setProdutos([]);
+      setErroProdutos('Não foi possível carregar os produtos.');
+    } finally {
+      if (request === productRequest.current) setCarregandoProdutos(false);
     }
   }
 
@@ -509,13 +551,12 @@ export default function Admin() {
   }
 
   async function deletar(id) {
-    await api.delete(`/produtos/${id}`, {
-      headers: {
-        Authorization: `Bearer ${localStorage.getItem('token')}`,
-      },
-    });
-
-    carregarProdutos();
+    try {
+      await api.delete(`/produtos/${id}`);
+      await carregarProdutos();
+    } catch (error) {
+      alert(error.response?.data?.error || 'Não foi possível excluir o produto.');
+    }
   }
 
   function editar(id) {
@@ -610,98 +651,41 @@ export default function Admin() {
     );
   }
 
+  function selecionarSecao(section) {
+    setTab(section);
+    if (section === 'pedidos') carregarPedidos('atuais');
+    if (section === 'historico') carregarPedidos('historico');
+    if (section === 'reconciliacoes') carregarPedidos('reconciliacoes');
+  }
+
   return (
-    <div className="admin-container">
-      <h1>Painel Administrativo</h1>
-
-      {/* =========================
-          MENU ABAS
-      ========================= */}
-
-      <div className="admin-tabs">
-        <button className={tab === 'produtos' ? 'active' : ''} onClick={() => setTab('produtos')}>
-          Produtos
-        </button>
-
-        <button className={tab === 'criar' ? 'active' : ''} onClick={() => setTab('criar')}>
-          Adicionar Produto
-        </button>
-
-        <button className={tab === 'vendas' ? 'active' : ''} onClick={() => setTab('vendas')}>
-          Vendas
-        </button>
-
-        <button className={tab === 'estoque' ? 'active' : ''} onClick={() => setTab('estoque')}>
-          Estoque
-        </button>
-
-        <button
-          className={tab === 'pedidos' ? 'active' : ''}
-          onClick={() => {
-            setTab('pedidos');
-            carregarPedidos('atuais');
-          }}
-        >
-          Pedidos
-        </button>
-
-        <button
-          className={tab === 'historico' ? 'active' : ''}
-          onClick={() => {
-            setTab('historico');
-            carregarPedidos('historico');
-          }}
-        >
-          Histórico de pedidos
-        </button>
-
-        <button
-          className={tab === 'reconciliacoes' ? 'active' : ''}
-          onClick={() => {
-            setTab('reconciliacoes');
-            carregarPedidos('reconciliacoes');
-          }}
-        >
-          Reconciliações
-        </button>
-      </div>
+    <div className="admin-shell">
+      <AdminNavigation active={tab} onSelect={selecionarSecao} onLogout={logout} />
+      <main className="admin-container" id="admin-main-content">
+        <header className="admin-page-heading">
+          <p>Gestão da loja</p>
+          <h1>Painel Administrativo</h1>
+        </header>
 
       {/* =========================
           PRODUTOS
       ========================= */}
 
       {tab === 'produtos' && (
-        <div className="admin-produtos">
-          <h2>Produtos cadastrados</h2>
-
-          <div className="admin-produtos-grid">
-            {produtos.map((p) => (
-              <div key={p.id} className="produto-admin-item">
-                <strong>{p.nome}</strong>
-
-                <p>R$ {p.variacoes?.length ? p.variacoes[0].preco : p.preco}</p>
-
-                {p.variacoes?.map((v) => (
-                  <p key={v.id}>
-                    {v.tamanho}
-                    {' | '}
-                    {v.cor}
-
-                    {' | R$ '}
-                    {v.preco}
-
-                    {' | Estoque '}
-                    {v.estoque}
-                  </p>
-                ))}
-
-                <button onClick={() => editar(p.id)}>Editar</button>
-
-                <button onClick={() => deletar(p.id)}>Excluir</button>
-              </div>
-            ))}
-          </div>
-        </div>
+        <AdminProductsList
+          products={produtos}
+          categories={categorias}
+          filters={filtrosProdutos}
+          pagination={paginacaoProdutos}
+          loading={carregandoProdutos}
+          error={erroProdutos}
+          onFiltersChange={setFiltrosProdutos}
+          onPageChange={(page) => setFiltrosProdutos((current) => ({ ...current, page }))}
+          onRetry={() => carregarProdutos()}
+          onNew={() => setTab('criar')}
+          onEdit={editar}
+          onDelete={deletar}
+        />
       )}
 
       {/* =========================
@@ -1028,13 +1012,7 @@ export default function Admin() {
         </div>
       )}
 
-      {/* =========================
-          SAIR
-      ========================= */}
-
-      <button className="btn-sair" onClick={logout}>
-        Sair
-      </button>
+      </main>
     </div>
   );
 }
