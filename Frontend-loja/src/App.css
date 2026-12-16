@@ -11,6 +11,11 @@
   --fonte-principal: 'Inter', sans-serif;
 }
 
+.main-content-admin {
+  min-width: 0;
+  overflow-x: clip;
+}
+
 /* Reset básico */
 * {
   margin: 0;
